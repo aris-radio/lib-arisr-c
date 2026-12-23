@@ -159,7 +159,7 @@ def main(argv=None):
             for k, v in m.info()._asdict().items():
                 print("%-9s %s" % (k, v))
         elif a.cmd == "peers":
-            print("%-17s %3s %-8s %-9s %4s %5s %5s  %s" % ("mac", "net", "role", "route", "hops", "rssi", "snr", "next hop"))
+            print("%-17s %3s %-8s %-9s %4s %5s %5s  %s" % ("mac", "net", "role", "route", "cost", "rssi", "snr", "next hop"))
             for p in m.peers():
                 print("%-17s %3d %-8s %-9s %4s %5d %5d  %s" % (p.mac, p.net, p.role, "direct" if p.mac == p.next else "relayed" if p.reachable else "-",
                                                               p.metric if p.reachable else "-", p.rssi, p.snr, p.next if p.reachable else "-"))
