@@ -7,7 +7,7 @@
 
 /* Frame: A5 len(2) type payload crc(2), len = 1 + payload. buf keeps it from len on. */
 enum { SOF = 0xA5, T_INFO = 1, T_SET, T_SAVE, T_SEND = 0x10, T_COURIER = 0x11, T_SET_KEY, T_USE_KEY, T_PEERS = 0x20,
-       T_MESSAGE = 0xC0, T_RESULT = 0xC1, T_KEY = 0xC5, T_OK = 0xF0, T_ERROR = 0xF1 };
+       T_MESSAGE = 0xC0, T_RESULT = 0xC1, T_KEY = 0xC5, T_TYPED = 0xC6, T_OK = 0xF0, T_ERROR = 0xF1 };
 
 static uint16_t crc16(uint16_t c, const uint8_t *d, size_t n)
 {
@@ -30,9 +30,11 @@ void arisr_on_key(arisr_t *a, arisr_key_cb cb, void *u) { a->on_key = cb; a->key
 static void dispatch(arisr_t *a)
 {
     const uint8_t *p = a->buf + 3;
-    if (a->type == T_MESSAGE && a->len >= 19) {
+    uint16_t n = a->type == T_TYPED ? 21 : 19;
+    if ((a->type == T_MESSAGE || a->type == T_TYPED) && a->len >= n) {
         if (!a->on_message) return;
-        arisr_message_t m = { .net = p[0], .authenticated = p[1] != 0, .hops = p[2], .data = p + 19, .len = (uint16_t)(a->len - 19) };
+        arisr_message_t m = { .net = p[0], .authenticated = p[1] != 0, .hops = p[2], .data = p + n, .len = (uint16_t)(a->len - n) };
+        if (n == 21) { m.typed = true; m.type = (uint16_t)rd(p + 19, 2); }
         memcpy(m.origin_net, p + 3, 4); memcpy(m.origin, p + 7, 6); memcpy(m.dest, p + 13, 6);
         a->on_message(a->message_user, &m);
     } else if (a->type == T_RESULT && a->len == 3) {
@@ -150,6 +152,13 @@ int arisr_send(arisr_t *a, uint8_t net, const uint8_t mac[6], const void *d, siz
     if (mac) memcpy(all[0], mac, 6); else memset(all[0], 0xFF, 6);
     return arisr_send_multi(a, net, (const uint8_t (*)[6])all, 1, d, len, flags);
 }
+int arisr_send_typed(arisr_t *a, uint8_t net, const uint8_t mac[6], uint16_t type, const void *d, size_t len, uint8_t flags)
+{
+    uint8_t h[11] = { flags | 8, net, 1 };
+    if (mac) memcpy(h + 3, mac, 6); else memset(h + 3, 0xFF, 6);
+    wr(h + 9, type, 2);
+    return handle(a, request(a, T_SEND, h, sizeof h, NULL, 0, d, len));
+}
 int arisr_send_courier(arisr_t *a, uint8_t net, const uint8_t dst_net[4], const uint8_t mac[6], const void *d, size_t len)
 {
     uint8_t h[11] = { net };
@@ -178,4 +187,32 @@ int arisr_get_peers(arisr_t *a, arisr_node_info_t *out, int max)
         memcpy(q->mac, p + 9, 6); memcpy(q->next, p + 15, 6); q->lat_e7 = (int32_t)rd(p + 21, 4); q->lon_e7 = (int32_t)rd(p + 25, 4);
     }
     return n;
+}
+
+/* ---- ARIS Data: quantity(1), size - 1 (3 bits) and channel (5 bits), value in two's complement, big endian ---- */
+size_t arisr_put(uint8_t *b, size_t max, size_t n, uint8_t quantity, uint8_t channel, int64_t v)
+{
+    uint8_t size = 1;
+    while (size < 8 && (v < -((int64_t)1 << (8 * size - 1)) || v >= (int64_t)1 << (8 * size - 1))) size++;
+    if (quantity == ARISR_POSITION) size = 8;
+    if (channel > 31 || n > max || max - n < (size_t)size + 2) return n;
+    b[n++] = quantity;
+    b[n++] = (uint8_t)((size - 1) << 5 | channel);
+    for (int i = size - 1; i >= 0; i--) b[n++] = (uint8_t)((uint64_t)v >> (8 * i));
+    return n;
+}
+
+int64_t arisr_position(int32_t lat, int32_t lon) { return (int64_t)((uint64_t)(uint32_t)lat << 32 | (uint32_t)lon); }
+
+bool arisr_next(const uint8_t *d, size_t len, size_t *at, uint8_t *quantity, uint8_t *channel, int64_t *value)
+{
+    if (*at > len || len - *at < 3) return false;
+    const uint8_t *p = d + *at;
+    size_t size = (size_t)(p[1] >> 5) + 1;
+    if (len - *at < size + 2) return false;
+    uint64_t v = p[2] & 0x80 ? ~(uint64_t)0 : 0;
+    for (size_t i = 0; i < size; i++) v = v << 8 | p[2 + i];
+    *quantity = p[0]; *channel = p[1] & 31; *value = (int64_t)v;
+    *at += size + 2;
+    return true;
 }

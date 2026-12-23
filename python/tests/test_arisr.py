@@ -1,10 +1,13 @@
 # Copyright (C) 2025-2026 - ARIS Alliance
 # SPDX-License-Identifier: GPL-2.0-or-later
+import json
 import random
 import struct
 import unittest
 
 import arisr
+from arisr import data
+from arisr.bridge import Bridge
 from arisr.survey import summary, survey
 
 
@@ -100,6 +103,93 @@ class Driver(unittest.TestCase):
         self.assertEqual([p for k, p in f.seen if k == 0x30], [b"\x01", b"\x00"])
         t = summary(got)
         self.assertEqual((t["delivered"], t["first_try"], t["transmissions"], t["snr_min"]), (2, 0, 4, -7))
+
+
+class Data(unittest.TestCase):
+    def test_bytes_of_the_standard(self):
+        b = data.pack(temperature=-3.25, battery=80, switch=[1, 0], position=(39.4812345, -0.3401234))
+        self.assertEqual(b.hex(), "0120febb" "040050" "200001" "200100" "30e0" + struct.pack(">ii", 394812345, -3401234).hex())
+        self.assertEqual([(q.name, q.value, q.channel) for q in data.unpack(b)],
+                         [("temperature", -3.25, 0), ("battery", 80, 0), ("switch", 1, 0), ("switch", 0, 1), ("position", (39.4812345, -0.3401234), 0)])
+
+    def test_unknown_quantities_do_not_hide_the_rest(self):
+        got = data.unpack(b"\x7f\x40\x01\x02\x03" + data.item(200, -7, 3) + data.pack(humidity=55))
+        self.assertEqual([(q.name, q.id, q.value, q.channel) for q in got], [(None, 127, 0x010203, 0), (None, 200, -7, 3), ("humidity", 2, 55.0, 0)])
+
+    def test_every_value_comes_back(self):
+        rnd = random.Random(2)
+        for name, k in data.KINDS.items():
+            for _ in range(50):
+                v = tuple(rnd.randrange(-900000000, 900000000) / 1e7 for _ in "ab") if name == "position" else round(rnd.uniform(-1, 1) * 10 ** rnd.randrange(8), k.decimals)
+                self.assertEqual(data.unpack(data.item(name, v))[0].value, v)
+        self.assertEqual(len({k.id for k in data.KINDS.values()}), len(data.KINDS))
+
+    def test_noise(self):
+        rnd = random.Random(3)
+        for _ in range(3000):
+            try:
+                data.unpack(bytes(rnd.randrange(256) for _ in range(rnd.randrange(20))))
+            except ValueError:
+                pass
+        with self.assertRaises(ValueError):
+            data.pack(level=1 << 70)
+
+
+class Broker(dict):
+    def publish(self, topic, payload, retain=False):
+        self[topic] = payload
+
+
+def heard(body, kind=None, origin=b"\x02\0\0\0\0\x06", authenticated=1):
+    head = bytes([0, authenticated, 1]) + b"ARIS" + origin + b"\xff" * 6
+    return (0xC0, head + body) if kind is None else (0xC6, head + struct.pack(">H", kind) + body)
+
+
+class Bridging(unittest.TestCase):
+    def setUp(self):
+        self.f = Fake({0x10: [(0x90, b"\x00\x07")], 0x20: [(0xA0, b"")]})
+        self.f.in_waiting = 0
+        self.mqtt, self.logs = Broker(), []
+        self.b = Bridge(arisr.Module(self.f, timeout=0.2), self.mqtt, log=self.logs.append)
+
+    def hear(self, *a, **k):
+        self.f.out += arisr.frame(*heard(*a, **k))
+        self.b.run(seconds=0.05)
+
+    def test_measures_reach_home_assistant(self):
+        self.hear(data.pack(temperature=21.5, switch=[1, 0], open=0, energy=1.25), data.MEASURES)
+        n = "aris/020000000006/"
+        self.assertEqual([self.mqtt[n + k] for k in ("temperature", "switch", "switch_1", "open", "energy")], ["21.5", "ON", "OFF", "OFF", "1.25"])
+        c = json.loads(self.mqtt["homeassistant/sensor/aris_020000000006/temperature/config"])
+        self.assertEqual((c["device_class"], c["unit_of_measurement"], c["state_topic"]), ("temperature", "\u00b0C", n + "temperature"))
+        self.assertEqual(json.loads(self.mqtt["homeassistant/switch/aris_020000000006/switch_1/config"])["command_topic"], n + "switch_1/set")
+        self.assertIn("homeassistant/binary_sensor/aris_020000000006/open/config", self.mqtt)
+
+    def test_text_and_what_nobody_signed(self):
+        self.hear(b"hello")
+        self.assertEqual(json.loads(self.mqtt["aris/020000000006/message"])["text"], "hello")
+        self.mqtt.clear()
+        self.hear(data.pack(switch=1), data.MEASURES, authenticated=0)
+        self.assertFalse(self.mqtt)
+        self.hear(b"\x01", data.MEASURES)
+        self.assertTrue(self.logs and not self.mqtt)
+
+    def test_orders(self):
+        for t, p in (("aris/020000000006/switch_1/set", b"ON"), ("aris/020000000006/level/set", b"40"), ("aris/020000000006/send", b"hi"),
+                     ("aris/020000000006/temperature/set", b"3"), ("aris/nonsense/switch/set", b"ON"), ("aris/020000000006/switch/set", b"\xff"),
+                     ("aris/020000000006/switch_99/set", b"ON"), ("aris/020000000006/level/set", b"inf"), ("other/020000000006/send", b"no")):
+            self.b.order(t, p)
+        self.b.run(seconds=0.05)
+        to = b"\x02\0\0\0\0\x06"
+        self.assertEqual([p for k, p in self.f.seen if k == 0x10], [b"\x09\x00\x01" + to + b"\x00\x02\x20\x01\x01",
+                         b"\x09\x00\x01" + to + b"\x00\x02\x27\x00\x28", b"\x01\x00\x01" + to + b"hi"])
+        self.assertEqual(len(self.logs), 3)
+
+    def test_read_only(self):
+        self.b.orders = False
+        self.b.order("aris/020000000006/send", b"hi")
+        self.b.run(seconds=0.05)
+        self.assertFalse([1 for k, _ in self.f.seen if k == 0x10])
 
 
 if __name__ == "__main__":

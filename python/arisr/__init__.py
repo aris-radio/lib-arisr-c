@@ -12,7 +12,7 @@ import collections
 import struct
 import time
 
-__version__ = "2.0.0"
+__version__ = "2.2.0"
 __all__ = ["Module", "Message", "Peer", "Info", "KeyResult", "ArisrError", "crc16", "frame", "Parser", "EPOCH"]
 
 ROLES = ["node", "relay", "repeater", "courier"]
@@ -23,10 +23,11 @@ BROADCAST = "ff:ff:ff:ff:ff:ff"
 EPOCH = 1767225600                      # 2026-01-01: origin of the frame counter floor, 4 per second
 ERRORS = {6: "invalid argument", 10: "message too long", 13: "truncated", 14: "bad version", 15: "authentication failed", 16: "replay",
           17: "no resources", 18: "not possible in this role or state"}
-RELIABLE, URGENT = 1, 2
+RELIABLE, URGENT, TYPED = 1, 2, 8
+RADIOS = ["lora", "fsk50"]
 
 Info = collections.namedtuple("Info", "board state protocol role mac region sf freq_hz bw_hz radios max_msg version")
-Message = collections.namedtuple("Message", "net authenticated hops origin_net origin dest data")
+Message = collections.namedtuple("Message", "net authenticated hops origin_net origin dest data type", defaults=(None,))
 Peer = collections.namedtuple("Peer", "net reachable neighbour authenticated role metric snr rssi srtt_ms mac next lat lon")
 Chunk = collections.namedtuple("Chunk", "direction radio rssi snr raw")
 Result = collections.namedtuple("Result", "handle ok")
@@ -134,6 +135,8 @@ class Module:
         for kind, p in self.parser.feed(data):
             if kind == 0xC0 and len(p) >= 19:
                 self.inbox.append(Message(p[0], bool(p[1]), p[2], p[3:7], mac_text(p[7:13]), mac_text(p[13:19]), p[19:]))
+            elif kind == 0xC6 and len(p) >= 21:
+                self.inbox.append(Message(p[0], bool(p[1]), p[2], p[3:7], mac_text(p[7:13]), mac_text(p[13:19]), p[21:], p[19] << 8 | p[20]))
             elif kind == 0xC1 and len(p) == 3:
                 self.inbox.append(Result(p[0] << 8 | p[1], bool(p[2])))
             elif kind == 0xC3 and len(p) > 5:
@@ -179,7 +182,7 @@ class Module:
         return Info(b, STATES[st], ver, ROLES[role], mac_text(mac), REGIONS[reg], sf, f, bw, radios, mx, p[23:].decode())
 
     def configure(self, **kw):
-        """role relay legacy region sf power hello_s position=(lat, lon) mac freq_a freq_b
+        """radio role relay legacy region sf power hello_s position=(lat, lon) mac freq_a freq_b
         net_a net_b = "ARIS" (public) or ("ARIS", key of 16 bytes)
         admin_key = 16 bytes, lets you change the network key by radio (b"" = never). Restarts the module."""
         out = b""
@@ -205,6 +208,7 @@ class Module:
                     raise ValueError("a key has 16 bytes")
                 item(10 if k == "net_a" else 11, net_bytes(net) + key if net else b"")
                 item(14, struct.pack(">I", max(0, int(time.time()) - EPOCH) * 4))
+            elif k == "radio": item(16, bytes([RADIOS.index(v)]))
             elif k == "admin_key":
                 if len(v) not in (0, 16):
                     raise ValueError("a key has 16 bytes")
@@ -214,11 +218,13 @@ class Module:
         self.request(0x02, out)
         self.request(0x03)
 
-    def send(self, data, to=BROADCAST, net=0, reliable=False, urgent=False):
-        """to: a MAC address or a list. Returns a handle, reported later as Result if reliable."""
+    def send(self, data, to=BROADCAST, net=0, reliable=False, urgent=False, type=None):
+        """to: a MAC address or a list. Returns a handle, reported later as Result if reliable.
+        type: number of a common or private format; see arisr.data for the common ones."""
         data = data.encode() if isinstance(data, str) else bytes(data)
         dests = [mac_bytes(to)] if isinstance(to, (str, bytes)) else [mac_bytes(x) for x in to]
-        p = self.request(0x10, bytes([RELIABLE * reliable | URGENT * urgent, net, len(dests)]) + b"".join(dests) + data)
+        p = self.request(0x10, bytes([RELIABLE * reliable | URGENT * urgent | TYPED * (type is not None), net, len(dests)])
+                         + b"".join(dests) + (b"" if type is None else struct.pack(">H", type)) + data)
         return p[0] << 8 | p[1]
 
     def send_courier(self, data, to, dst_net, net=0):

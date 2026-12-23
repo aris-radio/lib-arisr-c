@@ -7,6 +7,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: make test
+  mqtt:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - run: sudo apt-get -qq update && sudo apt-get -qq install -y mosquitto && pip install -q './python[mqtt]'
+      - run: |
+          pgrep mosquitto || (mosquitto -d && sleep 1)
+          cd python && ARIS_TEST_BROKER=localhost:1883 python -m unittest -v tests.test_broker
   windows:
     runs-on: windows-latest
     steps:

@@ -1,6 +1,8 @@
+<p align="center"><a href="https://github.com/aris-radio"><img src="https://raw.githubusercontent.com/aris-radio/.github/main/brand/banner.svg" alt="ARIS Radio. One open language for every device." width="100%"></a></p>
+
 # lib-arisr-c
 
-Host side of an ARISR LoRa module: what a PC, a Raspberry Pi or another microcontroller uses to talk to it, over USB
+Host side of an ARISR radio module: what a PC, a Raspberry Pi or another microcontroller uses to talk to it, over USB
 serial or SPI.
 
 ## Command line
@@ -16,6 +18,28 @@ arisr peers
 arisr monitor                                       # every chunk on the air
 arisr range --to 02:11:22:33:44:55 --csv walk.csv   # quality of the link: losses, repetitions, signal
 ```
+
+### Measurements that any device understands
+
+```bash
+arisr measure temperature=21.5 battery=80           # to everyone
+arisr measure --set switch=1 --to 02:11:22:33:44:55 # an order, for one node
+```
+
+Any ARIS device reads them, whoever made it: it is [ARIS Data](https://aris-radio.github.io/documentation/build/data.html).
+
+### Home Assistant and MQTT
+
+```bash
+pip install './python[mqtt]'
+arisr bridge --broker homeassistant.local --user aris
+```
+
+The sensors that arrive by radio appear in Home Assistant by themselves, and its switches work by radio. Only authenticated messages go through.
+
+### Without LoRa
+
+`arisr config --radio fsk50` changes the module to FSK at 50 kbit/s: 9 times faster than SF7, and a shorter range. The whole network must use the same.
 
 ### Changing the key by radio
 
@@ -39,6 +63,8 @@ with Module("/dev/ttyUSB0") as m:
         if msg.authenticated:
             print(msg.origin, msg.data)
 ```
+
+`arisr.data` packs and reads measurements: `m.send(data.pack(temperature=21.5), type=data.MEASURES)`.
 
 ## C
 
