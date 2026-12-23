@@ -6,8 +6,8 @@
 #include "arisr.h"
 
 /* Frame: A5 len(2) type payload crc(2), len = 1 + payload. buf keeps it from len on. */
-enum { SOF = 0xA5, T_INFO = 1, T_SET, T_SAVE, T_SEND = 0x10, T_COURIER = 0x11, T_PEERS = 0x20,
-       T_MESSAGE = 0xC0, T_RESULT = 0xC1, T_OK = 0xF0, T_ERROR = 0xF1 };
+enum { SOF = 0xA5, T_INFO = 1, T_SET, T_SAVE, T_SEND = 0x10, T_COURIER = 0x11, T_SET_KEY, T_USE_KEY, T_PEERS = 0x20,
+       T_MESSAGE = 0xC0, T_RESULT = 0xC1, T_KEY = 0xC5, T_OK = 0xF0, T_ERROR = 0xF1 };
 
 static uint16_t crc16(uint16_t c, const uint8_t *d, size_t n)
 {
@@ -24,6 +24,7 @@ void arisr_open(arisr_t *a, const arisr_io_t *io, void *ctx)
 }
 void arisr_on_message(arisr_t *a, arisr_message_cb cb, void *u) { a->on_message = cb; a->message_user = u; }
 void arisr_on_result(arisr_t *a, arisr_result_cb cb, void *u) { a->on_result = cb; a->result_user = u; }
+void arisr_on_key(arisr_t *a, arisr_key_cb cb, void *u) { a->on_key = cb; a->key_user = u; }
 
 /* One frame arrived: payload in buf + 3, length len. */
 static void dispatch(arisr_t *a)
@@ -36,6 +37,8 @@ static void dispatch(arisr_t *a)
         a->on_message(a->message_user, &m);
     } else if (a->type == T_RESULT && a->len == 3) {
         if (a->on_result) a->on_result(a->result_user, (int)rd(p, 2), p[2] != 0);
+    } else if (a->type == T_KEY && a->len == 7) {
+        if (a->on_key) a->on_key(a->key_user, p, p[6]);
     } else if (a->waiting) {
         if (a->type == T_ERROR && a->len == 2 && p[0] == a->want) { a->got_error = p[1] ? p[1] : 1; a->replied = true; }
         else if (a->type == (a->want | 0x80) || (a->type == T_OK && a->len == 1 && p[0] == a->want)) a->replied = true;
@@ -153,6 +156,16 @@ int arisr_send_courier(arisr_t *a, uint8_t net, const uint8_t dst_net[4], const 
     memcpy(h + 1, dst_net, 4); memcpy(h + 5, mac, 6);
     return handle(a, request(a, T_COURIER, h, 11, NULL, 0, d, len));
 }
+
+int arisr_set_key(arisr_t *a, uint8_t net, const uint8_t mac[6], const uint8_t admin[16], const uint8_t key[16], uint64_t t)
+{
+    uint8_t b[45];
+    memcpy(b, mac, 6); memcpy(b + 6, admin, 16);
+    wr(b + 22, (uint32_t)(t >> 32), 2); wr(b + 24, (uint32_t)t, 4);
+    b[28] = net; memcpy(b + 29, key, 16);
+    return handle(a, request(a, T_SET_KEY, b, sizeof b, NULL, 0, NULL, 0));
+}
+int arisr_use_key(arisr_t *a, uint8_t net) { return request(a, T_USE_KEY, &net, 1, NULL, 0, NULL, 0); }
 
 int arisr_get_peers(arisr_t *a, arisr_node_info_t *out, int max)
 {

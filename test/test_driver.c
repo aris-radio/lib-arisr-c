@@ -30,6 +30,9 @@ static int count, handle_seen, len_seen;
 static void msg(void *u, const arisr_message_t *m) { (void)u; count++; len_seen = m->len; }
 static void res(void *u, int h, bool ok) { (void)u; handle_seen = ok ? h : -h; }
 
+static int key_err = -1;
+static void on_key(void *u, const uint8_t mac[6], uint8_t e) { (void)u; if (mac[5] == 6) key_err = e; }
+
 int main(void)
 {
     static arisr_t a;
@@ -47,6 +50,15 @@ int main(void)
     CHECK(arisr_send(&a, 0, NULL, "hi", 2, 0) == -17);
     say(0xC1, "\x01\x02\x01", 3);
     CHECK(arisr_poll(&a, 5) == 0 && handle_seen == 0x102);
+    uint8_t k1[16] = { 1 }, k2[16] = { 2 }, mac[6] = { 2, 0, 0, 0, 0, 6 };
+    arisr_on_key(&a, on_key, NULL);
+    out_n = 0;
+    say(0x92, "\x00\x09", 2);
+    CHECK(arisr_set_key(&a, 1, mac, k1, k2, 0x19A0B0C0D0Eull) == 9 && out_n == 51 && out[3] == 0x12);
+    CHECK(!memcmp(out + 4, mac, 6) && !memcmp(out + 10, k1, 16) && !memcmp(out + 26, "\x01\x9A\x0B\x0C\x0D\x0E\x01", 7) && !memcmp(out + 33, k2, 16));
+    memcpy(m, mac, 6); m[6] = 0; say(0xC5, m, 7);
+    say(0xF0, "\x13", 1);
+    CHECK(arisr_use_key(&a, 1) == 0 && key_err == 0);
     CHECK(arisr_send(&a, 0, NULL, out, ARISR_HOST_MAX, 0) == ARISR_E_SIZE);
     size_t before = in_n; say(0xC0, m, sizeof m); in[before + 9] ^= 1;   /* damaged: ignored */
     say(0xC0, m, sizeof m);

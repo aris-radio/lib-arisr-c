@@ -67,6 +67,22 @@ class Driver(unittest.TestCase):
         self.assertGreater(struct.unpack(">I", body[24:28])[0], 0)
         self.assertEqual(body[28:], b"\x05\x01\x09")
 
+    def test_change_of_key(self):
+        mac, k, adm = "02:00:00:00:00:06", b"K" * 16, b"A" * 16
+        ok = [(0x92, b"\x00\x03"), (0xC1, b"\x00\x03\x01"), (0xC5, arisr.mac_bytes(mac) + b"\x00")]
+        f = Fake({0x12: ok, 0x13: [(0xF0, b"\x13")]})
+        m = arisr.Module(f, timeout=1)
+        self.assertTrue(m.set_key(k, mac, adm) and m.set_key(k, mac, adm))
+        a, b = (p for _, p in f.seen)
+        self.assertEqual((a[:22], a[28:]), (arisr.mac_bytes(mac) + adm, b"\x00" + k))
+        self.assertGreater(b[22:28], a[22:28])
+        m.use_key()
+        f.answers[0x12] = ok[:1] + [(0xC1, b"\x00\x03\x00")]
+        self.assertFalse(m.set_key(k, mac, adm, timeout=1))
+        f.answers[0x12] = ok[:2] + [(0xC5, arisr.mac_bytes(mac) + b"\x02")]
+        with self.assertRaisesRegex(arisr.ArisrError, "refused the key"):
+            m.set_key(k, mac, adm)
+
     def test_survey_counts_what_the_protocol_hides(self):
         me, other = bytes([2, 0, 0, 0, 0, 1]), bytes([2, 0, 0, 0, 0, 2])
 

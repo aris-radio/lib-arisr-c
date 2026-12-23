@@ -39,6 +39,32 @@ def measure(m, a):
     return 0 if t["delivered"] else 1
 
 
+def secret(name, prompt):
+    """From the environment or typed: a key in the command line would stay in the history."""
+    return bytes.fromhex(os.environ.get(name) or getpass.getpass(prompt + " (32 hexadecimal digits): "))
+
+
+def rekey(m, a):
+    with open(a.modules) as f:
+        rows = [x.split() for x in (line.split("#")[0] for line in f) if x.strip()]
+    if any(len(r) != 2 for r in rows):
+        raise ValueError("each line of %s must have a MAC and an administration key" % a.modules)
+    todo = [(mac, bytes.fromhex(k)) for mac, k in rows]
+    key, silent = secret("ARISR_NEXT_KEY", "Next key of the network"), []
+    for mac, admin in todo:
+        ok = any(m.set_key(key, mac, admin, a.net, 30) for _ in range(a.tries))
+        print("%s %s" % (mac, "has the next key" if ok else "DOES NOT ANSWER"), flush=True)
+        if not ok:
+            silent.append(mac)
+    if silent and not a.leave_out:
+        print("\nThe key has not changed. Run it again when they answer, or with --leave-out to go on without them.")
+        return 1
+    m.set_key(key, net=a.net)
+    m.use_key(a.net)
+    print("changed: the modules follow as soon as they hear it")
+    return 0
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="arisr", description="Talk to an ARISR LoRa module")
     ap.add_argument("-p", "--port", default=os.environ.get("ARISR_PORT"), help="serial port or pyserial URL (default: $ARISR_PORT)")
@@ -60,9 +86,14 @@ def main(argv=None):
     r.add_argument("-c", "--count", type=int, default=20), r.add_argument("-i", "--interval", type=float, default=1, metavar="SECONDS")
     r.add_argument("-s", "--size", type=int, default=16, metavar="BYTES"), r.add_argument("-n", "--net", type=int, default=0)
     r.add_argument("--csv", metavar="FILE", help="add the samples to this file")
+    k = sub.add_parser("rekey", help="change the network key by radio")
+    k.add_argument("modules", metavar="FILE", help="a line for each of the other modules: MAC and administration key")
+    k.add_argument("-n", "--net", type=int, default=0), k.add_argument("--tries", type=int, default=3)
+    k.add_argument("--leave-out", action="store_true", help="change even if some do not answer: they will be out of the network")
     c = sub.add_parser("config", help="configure the module")
     c.add_argument("--net-a", metavar="ID"), c.add_argument("--net-b", metavar="ID")
     c.add_argument("--public-a", action="store_true"), c.add_argument("--public-b", action="store_true")
+    c.add_argument("--admin", action="store_true", help="ask for an administration key, which allows rekey")
     c.add_argument("--role", choices=ROLES), c.add_argument("--region", choices=REGIONS)
     c.add_argument("--sf", type=int, choices=range(7, 13)), c.add_argument("--power", type=int, metavar="dBm")
     c.add_argument("--relay", type=int, choices=(0, 1)), c.add_argument("--legacy", type=int, choices=(0, 1))
@@ -103,14 +134,17 @@ def main(argv=None):
             return 0 if ok else 1
         elif a.cmd == "range":
             return measure(m, a)
+        elif a.cmd == "rekey":
+            return rekey(m, a)
         elif a.cmd == "config":
             kw = {k: getattr(a, k) for k in "role region sf power relay legacy hello_s mac freq_a freq_b position".split()}
             for x in "ab":
                 net = getattr(a, "net_" + x)
-                if net:                 # the key never travels through the command line: it would stay in the history
-                    key = b"" if getattr(a, "public_" + x) else bytes.fromhex(
-                        os.environ.get("ARISR_KEY_" + x.upper()) or getpass.getpass("Key of network %s (32 hexadecimal digits): " % net))
+                if net:
+                    key = b"" if getattr(a, "public_" + x) else secret("ARISR_KEY_" + x.upper(), "Key of network " + net)
                     kw["net_" + x] = (net, key)
+            if a.admin:
+                kw["admin_key"] = secret("ARISR_ADMIN_KEY", "Administration key of this module")
             m.configure(**kw)
             print("saved, the module restarts")
         else:

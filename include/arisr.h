@@ -39,7 +39,8 @@ enum { ARISR_RUNNING, ARISR_UNPROVISIONED, ARISR_NO_RADIO };
 enum { ARISR_NODE, ARISR_RELAY, ARISR_REPEATER, ARISR_COURIER };
 enum { ARISR_REGION_EU868, ARISR_REGION_EU433, ARISR_REGION_US915, ARISR_REGION_AU915, ARISR_REGION_AS923, ARISR_REGION_IN865, ARISR_REGION_KR920 };
 enum { ARISR_CFG_ROLE = 1, ARISR_CFG_RELAY, ARISR_CFG_LEGACY, ARISR_CFG_REGION, ARISR_CFG_SF, ARISR_CFG_POWER, ARISR_CFG_HELLO_S,
-       ARISR_CFG_POSITION, ARISR_CFG_MAC, ARISR_CFG_NET_A, ARISR_CFG_NET_B, ARISR_CFG_FREQ_A, ARISR_CFG_FREQ_B, ARISR_CFG_COUNTER };
+       ARISR_CFG_POSITION, ARISR_CFG_MAC, ARISR_CFG_NET_A, ARISR_CFG_NET_B, ARISR_CFG_FREQ_A, ARISR_CFG_FREQ_B, ARISR_CFG_COUNTER,
+       ARISR_CFG_ADMIN /* key of 16 bytes that lets the owner change its network key by radio */ };
 
 typedef struct {
     uint8_t  board, state, protocol, role, mac[6], region, sf, radios;
@@ -66,12 +67,15 @@ typedef struct {
 
 typedef void (*arisr_message_cb)(void *user, const arisr_message_t *m);
 typedef void (*arisr_result_cb)(void *user, int handle, bool delivered);
+/** error 0: that module has stored the next key. */
+typedef void (*arisr_key_cb)(void *user, const uint8_t mac[6], uint8_t error);
 
 typedef struct {
     arisr_io_t io;
     void *ctx;
     arisr_message_cb on_message; void *message_user;
     arisr_result_cb  on_result;  void *result_user;
+    arisr_key_cb     on_key;     void *key_user;
     uint32_t timeout_ms;               /* of a command, 2000 by default */
     /* private */
     uint8_t  st, want, got_error, waiting;
@@ -85,6 +89,7 @@ typedef struct {
 void arisr_open(arisr_t *a, const arisr_io_t *io, void *ctx);
 void arisr_on_message(arisr_t *a, arisr_message_cb cb, void *user);
 void arisr_on_result(arisr_t *a, arisr_result_cb cb, void *user);
+void arisr_on_key(arisr_t *a, arisr_key_cb cb, void *user);
 
 int arisr_get_info(arisr_t *a, arisr_info_t *info);
 /** One configuration item. It takes effect with arisr_save(), which restarts the module. */
@@ -97,6 +102,13 @@ int arisr_save(arisr_t *a);
 int arisr_send(arisr_t *a, uint8_t net, const uint8_t mac[6], const void *data, size_t len, uint8_t flags);
 int arisr_send_multi(arisr_t *a, uint8_t net, const uint8_t (*macs)[6], uint8_t n, const void *data, size_t len, uint8_t flags);
 int arisr_send_courier(arisr_t *a, uint8_t net, const uint8_t dst_net[4], const uint8_t mac[6], const void *data, size_t len);
+/**
+ * Change of the network key without visiting the modules: arisr_set_key() for each one of them, one at a time, and also for this one
+ * with its own MAC; when all have answered through on_key, arisr_use_key(). A module without the next key is left out.
+ * unix_ms = milliseconds since 1970: it must be greater than in any previous order.
+ */
+int arisr_set_key(arisr_t *a, uint8_t net, const uint8_t mac[6], const uint8_t admin_key[16], const uint8_t key[16], uint64_t unix_ms);
+int arisr_use_key(arisr_t *a, uint8_t net);
 /** Fills up to max entries, returns how many. */
 int arisr_get_peers(arisr_t *a, arisr_node_info_t *out, int max);
 /** Attends to the module during ms milliseconds. 0 or a negative error. */

@@ -17,6 +17,17 @@ arisr monitor                                       # every chunk on the air
 arisr range --to 02:11:22:33:44:55 --csv walk.csv   # quality of the link: losses, repetitions, signal
 ```
 
+### Changing the key by radio
+
+Give each module its own administration key with `arisr config --admin`, and write them down in a file, one line for each module: its MAC and that key.
+Then, from any module of the network:
+
+```bash
+arisr rekey modules.txt     # asks for the next key; it only changes when all of them have it
+```
+
+To leave a lost module out, remove its line first. Keep that file as safe as the network key.
+
 ## Python
 
 ```python

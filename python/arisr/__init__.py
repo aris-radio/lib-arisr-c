@@ -13,7 +13,7 @@ import struct
 import time
 
 __version__ = "2.0.0"
-__all__ = ["Module", "Message", "Peer", "Info", "ArisrError", "crc16", "frame", "Parser", "EPOCH"]
+__all__ = ["Module", "Message", "Peer", "Info", "KeyResult", "ArisrError", "crc16", "frame", "Parser", "EPOCH"]
 
 ROLES = ["node", "relay", "repeater", "courier"]
 REGIONS = ["EU868", "EU433", "US915", "AU915", "AS923", "IN865", "KR920"]
@@ -30,6 +30,7 @@ Message = collections.namedtuple("Message", "net authenticated hops origin_net o
 Peer = collections.namedtuple("Peer", "net reachable neighbour authenticated role metric snr rssi srtt_ms mac next lat lon")
 Chunk = collections.namedtuple("Chunk", "direction radio rssi snr raw")
 Result = collections.namedtuple("Result", "handle ok")
+KeyResult = collections.namedtuple("KeyResult", "mac error")
 
 
 class ArisrError(Exception):
@@ -112,6 +113,7 @@ class Module:
             s.dtr = s.rts = False       # they drive RESET and BOOT0
             s.open()
             self.io = s
+        self._serial = 0
         self.timeout, self.parser, self.inbox, self.replies = timeout, Parser(), collections.deque(), collections.deque()
 
     def close(self):
@@ -137,6 +139,8 @@ class Module:
             elif kind == 0xC3 and len(p) > 5:
                 d, r, rssi, snr = struct.unpack(">BBhb", p[:5])
                 self.inbox.append(Chunk("tx" if d else "rx", r, rssi, snr, p[5:]))
+            elif kind == 0xC5 and len(p) == 7:
+                self.inbox.append(KeyResult(mac_text(p[:6]), p[6]))
             elif kind == 0xC4:
                 self.inbox.append(("ready", STATES[p[0]]))
             elif kind != 0xC2:
@@ -176,7 +180,8 @@ class Module:
 
     def configure(self, **kw):
         """role relay legacy region sf power hello_s position=(lat, lon) mac freq_a freq_b
-        net_a net_b = "ARIS" (public) or ("ARIS", key of 16 bytes). Restarts the module."""
+        net_a net_b = "ARIS" (public) or ("ARIS", key of 16 bytes)
+        admin_key = 16 bytes, lets you change the network key by radio (b"" = never). Restarts the module."""
         out = b""
 
         def item(i, v):
@@ -200,6 +205,10 @@ class Module:
                     raise ValueError("a key has 16 bytes")
                 item(10 if k == "net_a" else 11, net_bytes(net) + key if net else b"")
                 item(14, struct.pack(">I", max(0, int(time.time()) - EPOCH) * 4))
+            elif k == "admin_key":
+                if len(v) not in (0, 16):
+                    raise ValueError("a key has 16 bytes")
+                item(15, v)
             elif k in ("freq_a", "freq_b"): item(12 if k == "freq_a" else 13, struct.pack(">I", v))
             else: raise TypeError("unknown setting " + k)
         self.request(0x02, out)
@@ -216,6 +225,37 @@ class Module:
         data = data.encode() if isinstance(data, str) else bytes(data)
         p = self.request(0x11, bytes([net]) + net_bytes(dst_net) + mac_bytes(to) + data)
         return p[0] << 8 | p[1]
+
+    def set_key(self, key, to=None, admin_key=bytes(16), net=0, timeout=60):
+        """Gives a module the next key of a network, by radio, or to this one if to is None. True when it has stored it.
+        Nothing changes until use_key(). admin_key is the one that module was configured with."""
+        if len(key) != 16 or len(admin_key) != 16:
+            raise ValueError("a key has 16 bytes")
+        mac = mac_text(mac_bytes(to or self.info().mac))
+        serial = max(int(time.time() * 1000), self._serial + 1)
+        self._serial = serial
+        p = self.request(0x12, mac_bytes(mac) + admin_key + serial.to_bytes(6, "big") + bytes([net]) + key)
+        handle, keep, end = p[0] << 8 | p[1], [], time.monotonic() + timeout
+        try:
+            while time.monotonic() < end:
+                for e in self.events(0):
+                    if isinstance(e, KeyResult) and e.mac == mac:
+                        if e.error:
+                            raise ArisrError("%s refused the key: %s" % (mac, ERRORS.get(e.error, "error %d" % e.error)))
+                        return True
+                    if isinstance(e, Result) and e.handle == handle:
+                        if not e.ok:
+                            return False
+                    else:
+                        keep.append(e)
+                self._pump()
+            return False
+        finally:
+            self.inbox.extendleft(reversed(keep))
+
+    def use_key(self, net=0):
+        """Changes to the key given with set_key(). The modules that have it follow; the others are left out in one hour."""
+        self.request(0x13, bytes([net]))
 
     def wait(self, handle, timeout=60):
         """True if delivered. Keeps the messages that arrive in the meantime."""
