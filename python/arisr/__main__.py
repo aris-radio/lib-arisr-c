@@ -144,6 +144,8 @@ def main(argv=None):
     c.add_argument("--admin", action="store_true", help="ask for an administration key, which allows rekey")
     c.add_argument("--radio", choices=RADIOS, help="lora: far. fsk50: 9 times faster, nearer. The same in the whole network")
     c.add_argument("--role", choices=ROLES), c.add_argument("--region", choices=REGIONS)
+    c.add_argument("--radio-b", choices=RADIOS + ["same"], help="of the second radio, which carries network B")
+    c.add_argument("--region-b", choices=REGIONS + ["same"]), c.add_argument("--sf-b", choices=[str(x) for x in range(7, 13)] + ["same"])
     c.add_argument("--sf", type=int, choices=range(7, 13)), c.add_argument("--power", type=int, metavar="dBm")
     c.add_argument("--relay", type=int, choices=(0, 1)), c.add_argument("--legacy", type=int, choices=(0, 1))
     c.add_argument("--hello-s", type=int), c.add_argument("--mac")
@@ -162,6 +164,8 @@ def main(argv=None):
     with Module(a.port) as m:
         if a.cmd == "info":
             for k, v in m.info()._asdict().items():
+                print("%-9s %s" % (k, v))
+            for k, v in m.second_radio().items():
                 print("%-9s %s" % (k, v))
         elif a.cmd == "peers":
             print("%-17s %3s %-8s %-9s %4s %5s %5s  %s" % ("mac", "net", "role", "route", "cost", "rssi", "snr", "next hop"))
@@ -197,7 +201,7 @@ def main(argv=None):
         elif a.cmd == "rekey":
             return rekey(m, a)
         elif a.cmd == "config":
-            kw = {k: getattr(a, k) for k in "radio role region sf power relay legacy hello_s mac freq_a freq_b position".split()}
+            kw = {k: getattr(a, k) for k in "radio role region sf radio_b region_b sf_b power relay legacy hello_s mac freq_a freq_b position".split()}
             for x in "ab":
                 net = getattr(a, "net_" + x)
                 if net:

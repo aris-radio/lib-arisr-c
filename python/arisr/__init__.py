@@ -12,11 +12,11 @@ import collections
 import struct
 import time
 
-__version__ = "2.3.0"
+__version__ = "2.4.0"
 __all__ = ["Module", "Message", "Peer", "Info", "KeyResult", "ArisrError", "crc16", "frame", "Parser", "EPOCH"]
 
 ROLES = ["node", "relay", "repeater", "courier"]
-REGIONS = ["EU868", "EU433", "US915", "AU915", "AS923", "IN865", "KR920"]
+REGIONS = ["EU868", "EU433", "US915", "AU915", "AS923", "IN865", "KR920", "EU869"]
 STATES = ["running", "unprovisioned", "no radio"]
 STATS = "tx rx forwarded delivered retries failed dropped foreign auth_fail replay airtime_ms".split()
 BROADCAST = "ff:ff:ff:ff:ff:ff"
@@ -181,8 +181,20 @@ class Module:
         b, st, ver, role, mac, reg, sf, f, bw, radios, mx = struct.unpack(">4B6sBBIIBH", p[:23])
         return Info(b, STATES[st], ver, ROLES[role], mac_text(mac), REGIONS[reg], sf, f, bw, radios, mx, p[23:].decode())
 
+    def second_radio(self):
+        """Settings of the second radio that differ from those of the first, as configure() takes them."""
+        p, out = self.request(0x04), {}
+        while len(p) > 2:
+            i, n, v, p = p[0], p[1], p[2:2 + p[1]], p[2 + p[1]:]
+            if i == 13 and any(v): out["freq_b"] = int.from_bytes(v, "big")
+            elif i == 17: out["radio_b"] = RADIOS[v[0]]
+            elif i == 18: out["region_b"] = REGIONS[v[0]]
+            elif i == 19: out["sf_b"] = v[0]
+        return out
+
     def configure(self, **kw):
         """radio role relay legacy region sf power hello_s position=(lat, lon) mac freq_a freq_b
+        radio_b region_b sf_b: of the second radio, which carries net_b; "same" = like the first
         net_a net_b = "ARIS" (public) or ("ARIS", key of 16 bytes)
         admin_key = 16 bytes, lets you change the network key by radio (b"" = never). Restarts the module."""
         out = b""
@@ -209,6 +221,9 @@ class Module:
                 item(10 if k == "net_a" else 11, net_bytes(net) + key if net else b"")
                 item(14, struct.pack(">I", max(0, int(time.time()) - EPOCH) * 4))
             elif k == "radio": item(16, bytes([RADIOS.index(v)]))
+            elif k in ("radio_b", "region_b", "sf_b"):
+                value = {"radio_b": RADIOS.index, "region_b": lambda x: REGIONS.index(x.upper()), "sf_b": int}[k]
+                item({"radio_b": 17, "region_b": 18, "sf_b": 19}[k], b"" if v == "same" else bytes([value(v)]))
             elif k == "admin_key":
                 if len(v) not in (0, 16):
                     raise ValueError("a key has 16 bytes")

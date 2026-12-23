@@ -71,6 +71,13 @@ class Driver(unittest.TestCase):
         self.assertGreater(struct.unpack(">I", body[24:28])[0], 0)
         self.assertEqual(body[28:], b"\x05\x01\x09")
 
+    def test_second_radio(self):
+        f = Fake({2: [(0xF0, b"\x02")], 3: [(0xF0, b"\x03")], 4: [(0x84, b"\x04\x01\x07" b"\x0d\x04\0\0\0\0" b"\x11\x01\x01" b"\x12\x01\x00")]})
+        m = arisr.Module(f, timeout=1)
+        m.configure(region="EU869", radio_b="fsk50", region_b="eu868", sf_b="same")
+        self.assertEqual(f.seen[0], (2, b"\x04\x01\x07" b"\x11\x01\x01" b"\x12\x01\x00" b"\x13\x00"))
+        self.assertEqual(m.second_radio(), {"radio_b": "fsk50", "region_b": "EU868"})
+
     def test_change_of_key(self):
         mac, k, adm = "02:00:00:00:00:06", b"K" * 16, b"A" * 16
         ok = [(0x92, b"\x00\x03"), (0xC1, b"\x00\x03\x01"), (0xC5, arisr.mac_bytes(mac) + b"\x00")]

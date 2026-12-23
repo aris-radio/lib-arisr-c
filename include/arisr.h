@@ -38,10 +38,12 @@ enum { ARISR_RELIABLE = 1, ARISR_URGENT = 2 };
 enum { ARISR_LORA, ARISR_FSK50 /* 50 kbit/s: faster, nearer. The same in the whole network */ };
 enum { ARISR_RUNNING, ARISR_UNPROVISIONED, ARISR_NO_RADIO };
 enum { ARISR_NODE, ARISR_RELAY, ARISR_REPEATER, ARISR_COURIER };
-enum { ARISR_REGION_EU868, ARISR_REGION_EU433, ARISR_REGION_US915, ARISR_REGION_AU915, ARISR_REGION_AS923, ARISR_REGION_IN865, ARISR_REGION_KR920 };
+enum { ARISR_REGION_EU868, ARISR_REGION_EU433, ARISR_REGION_US915, ARISR_REGION_AU915, ARISR_REGION_AS923, ARISR_REGION_IN865, ARISR_REGION_KR920,
+       ARISR_REGION_EU869 /* 869.525 MHz, 10 % of the time: from firmware 2.4 */ };
 enum { ARISR_CFG_ROLE = 1, ARISR_CFG_RELAY, ARISR_CFG_LEGACY, ARISR_CFG_REGION, ARISR_CFG_SF, ARISR_CFG_POWER, ARISR_CFG_HELLO_S,
        ARISR_CFG_POSITION, ARISR_CFG_MAC, ARISR_CFG_NET_A, ARISR_CFG_NET_B, ARISR_CFG_FREQ_A, ARISR_CFG_FREQ_B, ARISR_CFG_COUNTER,
-       ARISR_CFG_ADMIN /* key of 16 bytes that lets the owner change its network key by radio */, ARISR_CFG_RADIO };
+       ARISR_CFG_ADMIN /* key of 16 bytes that lets the owner change its network key by radio */, ARISR_CFG_RADIO,
+       ARISR_CFG_RADIO_B, ARISR_CFG_REGION_B, ARISR_CFG_SF_B /* of the second radio, which carries network B. Without a value, like the first */ };
 
 typedef struct {
     uint8_t  board, state, protocol, role, mac[6], region, sf, radios;
