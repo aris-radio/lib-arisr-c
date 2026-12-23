@@ -81,6 +81,6 @@ make test       # no hardware needed
 ## Tested
 
 Linux and macOS builds; both drivers end to end against the real firmware in emulated boards (`make test-emulated` with
-`firmware-core/emulation` running). Not tested yet: a physical module, the Windows serial port, the Arduino example.
+`firmware-core/emulation` running). [State of each part](https://aris-radio.github.io/documentation/status.html).
 
 GPL-2.0-or-later.
