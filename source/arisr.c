@@ -127,7 +127,8 @@ int arisr_set_network(arisr_t *a, int index, const uint8_t id[4], const uint8_t 
     if (index < 0 || index > 1) return ARISR_E_SIZE;
     memcpy(b + 2, id, 4);
     if (key) { memcpy(b + n, key, 16); n += 16; }
-    if (unix_time > 1767225600u) { b[n++] = ARISR_CFG_COUNTER; b[n++] = 4; wr(b + n, unix_time - 1767225600u, 4); n += 4; }
+    /* 4 per second since 2026: beyond what a network can use */
+    if (unix_time > 1767225600u) { b[n++] = ARISR_CFG_COUNTER; b[n++] = 4; wr(b + n, (unix_time - 1767225600u) * 4u, 4); n += 4; }
     return request(a, T_SET, b, n, NULL, 0, NULL, 0);
 }
 

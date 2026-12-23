@@ -20,7 +20,7 @@ REGIONS = ["EU868", "EU433", "US915", "AU915", "AS923", "IN865", "KR920"]
 STATES = ["running", "unprovisioned", "no radio"]
 STATS = "tx rx forwarded delivered retries failed dropped foreign auth_fail replay airtime_ms".split()
 BROADCAST = "ff:ff:ff:ff:ff:ff"
-EPOCH = 1767225600                      # 2026-01-01: origin of the frame counter floor
+EPOCH = 1767225600                      # 2026-01-01: origin of the frame counter floor, 4 per second
 ERRORS = {6: "invalid argument", 10: "message too long", 13: "truncated", 14: "bad version", 15: "authentication failed", 16: "replay",
           17: "no resources", 18: "not possible in this role or state"}
 RELIABLE, URGENT = 1, 2
@@ -199,7 +199,7 @@ class Module:
                 if len(key) not in (0, 16):
                     raise ValueError("a key has 16 bytes")
                 item(10 if k == "net_a" else 11, net_bytes(net) + key if net else b"")
-                item(14, struct.pack(">I", max(0, int(time.time()) - EPOCH)))
+                item(14, struct.pack(">I", max(0, int(time.time()) - EPOCH) * 4))
             elif k in ("freq_a", "freq_b"): item(12 if k == "freq_a" else 13, struct.pack(">I", v))
             else: raise TypeError("unknown setting " + k)
         self.request(0x02, out)
