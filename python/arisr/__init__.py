@@ -12,7 +12,7 @@ import collections
 import struct
 import time
 
-__version__ = "2.2.0"
+__version__ = "2.3.0"
 __all__ = ["Module", "Message", "Peer", "Info", "KeyResult", "ArisrError", "crc16", "frame", "Parser", "EPOCH"]
 
 ROLES = ["node", "relay", "repeater", "courier"]

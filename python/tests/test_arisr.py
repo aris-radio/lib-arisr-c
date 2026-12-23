@@ -8,6 +8,7 @@ import unittest
 import arisr
 from arisr import data
 from arisr.bridge import Bridge
+from arisr.doctor import doctor, one
 from arisr.survey import summary, survey
 
 
@@ -103,6 +104,45 @@ class Driver(unittest.TestCase):
         self.assertEqual([p for k, p in f.seen if k == 0x30], [b"\x01", b"\x00"])
         t = summary(got)
         self.assertEqual((t["delivered"], t["first_try"], t["transmissions"], t["snr_min"]), (2, 0, 4, -7))
+
+
+def module(state=0, region=0, sf=7, mhz=868.3, mac=6, peers=b"", **stats):
+    info = struct.pack(">4B6sBBIIBH", 1, state, 3, 0, bytes([2, 0, 0, 0, 0, mac]), region, sf, int(mhz * 1e6), 125000, state == 0, 1024) + b"2.3.0"
+    counters = b"".join(struct.pack(">I", stats.get(k, 0)) for k in arisr.STATS)
+    return arisr.Module(Fake({1: [(0x81, info)], 0x20: [(0xA0, peers)], 0x21: [(0xA1, counters)]}), timeout=0.05)
+
+
+class Doctor(unittest.TestCase):
+    def says(self, m):
+        return " | ".join("%s %s %s" % x for x in one(m)[1])
+
+    def test_one_module(self):
+        self.assertIn("RX and TX swapped", self.says(arisr.Module(Fake({}), timeout=0.05)))
+        self.assertIn("another crystal", self.says(arisr.Module(Noise(), timeout=0.05)))
+        self.assertIn("BAD it has no network", self.says(module(state=1)))
+        self.assertIn("BAD it does not find its radio", self.says(module(state=2)))
+        self.assertIn("outside the band", self.says(module(mhz=915)))
+        self.assertIn("heard nobody", self.says(module(tx=3)))
+        self.assertIn("only hears other networks", self.says(module(tx=3, foreign=4)))
+        self.assertIn("the key is different", self.says(module(tx=3, dropped=4)))
+
+    def test_two_modules(self):
+        def run(a, b):
+            said, d = [], {"A": a, "B": b}
+            return doctor(["A", "B"], said.append, d.get), "\n".join(said)
+        self.assertEqual(run(module(), module(mac=7))[0], 0)
+        code, said = run(module(), module(mac=7, sf=9))
+        self.assertEqual(code, 1)
+        self.assertIn("radio differs: SF7 in A, SF9 in B", said)
+        self.assertIn("same address", run(module(), module())[1])
+
+
+class Noise(Fake):
+    def __init__(self):
+        super().__init__({})
+
+    def read(self, n):
+        return b"\x80"[:n]
 
 
 class Data(unittest.TestCase):

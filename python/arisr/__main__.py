@@ -103,9 +103,11 @@ def readable(e):
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(prog="arisr", description="Talk to an ARISR LoRa module")
+    ap = argparse.ArgumentParser(prog="arisr", description="Talk to an ARISR radio module")
     ap.add_argument("-p", "--port", default=os.environ.get("ARISR_PORT"), help="serial port or pyserial URL (default: $ARISR_PORT)")
     sub = ap.add_subparsers(dest="cmd", required=True)
+    o = sub.add_parser("doctor", help="find out what is wrong. It does not transmit")
+    o.add_argument("ports", nargs="*", help="default: --port, or every USB serial port")
     sub.add_parser("info", help="state of the module")
     sub.add_parser("peers", help="nodes heard or reachable")
     sub.add_parser("stats", help="counters")
@@ -152,6 +154,9 @@ def main(argv=None):
     if a.cmd == "keygen":
         print(os.urandom(16).hex())
         return 0
+    if a.cmd == "doctor":
+        from .doctor import doctor
+        return doctor(a.ports or ([a.port] if a.port else []))
     if not a.port:
         ap.error("--port or ARISR_PORT is needed")
     with Module(a.port) as m:

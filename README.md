@@ -10,6 +10,7 @@ serial or SPI.
 ```bash
 pip install ./python
 export ARISR_PORT=/dev/ttyUSB0
+arisr doctor                                # what is wrong, and what to do
 arisr info
 arisr config --net-a ARIS --region EU868 --sf 9     # asks for the key; "arisr keygen" makes one
 arisr send "door open" --to 02:11:22:33:44:55       # waits for the acknowledgement
