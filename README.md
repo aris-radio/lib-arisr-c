@@ -14,6 +14,7 @@ arisr send "door open" --to 02:11:22:33:44:55       # waits for the acknowledgem
 arisr listen
 arisr peers
 arisr monitor                                       # every chunk on the air
+arisr range --to 02:11:22:33:44:55 --csv walk.csv   # quality of the link: losses, repetitions, signal
 ```
 
 ## Python

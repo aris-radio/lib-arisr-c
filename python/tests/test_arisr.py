@@ -5,6 +5,7 @@ import struct
 import unittest
 
 import arisr
+from arisr.survey import summary, survey
 
 
 class Fake:
@@ -65,6 +66,24 @@ class Driver(unittest.TestCase):
         self.assertEqual(body[:22], b"\x0a\x14ARIS" + bytes(16))
         self.assertGreater(struct.unpack(">I", body[24:28])[0], 0)
         self.assertEqual(body[28:], b"\x05\x01\x09")
+
+    def test_survey_counts_what_the_protocol_hides(self):
+        me, other = bytes([2, 0, 0, 0, 0, 1]), bytes([2, 0, 0, 0, 0, 2])
+
+        def chunk(rx, opt, o, d, snr=0, relayed=0):
+            raw = b"ARISARIS" + struct.pack(">I", 3 << 28 | opt << 17 | relayed << 16) + o + d + bytes(20)
+            return 0xC3, struct.pack(">BBhb", 0 if rx else 1, 0, -100, snr) + raw
+        ok = (0xF0, b"\x30")
+        info = struct.pack(">4B6sBBIIBH", 1, 0, 3, 0, me, 0, 7, 868300000, 125000, 1, 1024) + b"2.0.0"
+        f = Fake({0x01: [(0x81, info)], 0x30: [ok], 0x10: [
+            (0x90, b"\x00\x05"), chunk(0, 0, me, other), chunk(0, 2, me, b"\xff" * 6), chunk(0, 0, me, other),
+            chunk(1, 1, me, other), chunk(0, 0, other, me), (0xC1, b"\x00\x04\x00"),       # none of these count
+            chunk(1, 1, other, me, -7), (0xC1, b"\x00\x05\x01")]})
+        got = list(survey(arisr.Module(f, timeout=1), arisr.mac_text(other), count=2, interval=0, timeout=2))
+        self.assertEqual([(s.ok, s.transmissions, s.rssi, s.snr, s.relayed) for s in got], [(True, 2, -100, -7, False)] * 2)
+        self.assertEqual([p for k, p in f.seen if k == 0x30], [b"\x01", b"\x00"])
+        t = summary(got)
+        self.assertEqual((t["delivered"], t["first_try"], t["transmissions"], t["snr_min"]), (2, 0, 4, -7))
 
 
 if __name__ == "__main__":

@@ -1,11 +1,42 @@
 # Copyright (C) 2025-2026 - ARIS Alliance
 # SPDX-License-Identifier: GPL-2.0-or-later
 import argparse
+import csv
 import getpass
 import os
 import sys
 
 from . import ArisrError, Chunk, Message, Module, REGIONS, ROLES
+from .survey import Sample, summary, survey
+
+
+def measure(m, a):
+    done, out = [], open(a.csv, "a", newline="") if a.csv else None
+    try:
+        table = csv.writer(out) if out else None
+        if out and out.tell() == 0:
+            table.writerow(Sample._fields)
+        for s in survey(m, a.to, a.count, a.interval, a.size, a.net):
+            done.append(s)
+            signal = "rssi=%d snr=%d%s" % (s.rssi, s.snr, " relayed" if s.relayed else "") if s.rssi is not None else ""
+            print("%3d %-4s %6.2f s  transmissions=%d  %s" % (s.n, "ok" if s.ok else "LOST", s.seconds, s.transmissions, signal), flush=True)
+            if out:
+                table.writerow(s)
+                out.flush()
+    except KeyboardInterrupt:
+        pass                            # walking away from the other module, one stops when it is far enough
+    finally:
+        if out:
+            out.close()
+    t = summary(done)
+    if not t:
+        return 1
+    print("\n%(delivered)d of %(messages)d delivered, %(first_try)d at the first try, %(transmissions)d transmissions" % t)
+    if t["rssi"] is not None:
+        print("median %.2f s, mean RSSI %.0f dBm, SNR mean %.1f dB, lowest %d dB" % (t["median_s"] or 0, t["rssi"], t["snr"], t["snr_min"]))
+    if t["relayed"]:
+        print("%(relayed)d answers came through another node: this is not the range of a direct link" % t)
+    return 0 if t["delivered"] else 1
 
 
 def main(argv=None):
@@ -24,6 +55,11 @@ def main(argv=None):
     s.add_argument("-n", "--net", type=int, default=0)
     s.add_argument("-u", "--urgent", action="store_true")
     s.add_argument("--courier", metavar="NET", help="destination network, through a courier")
+    r = sub.add_parser("range", help="measure the link with another module")
+    r.add_argument("-t", "--to", required=True, help="MAC of the other module")
+    r.add_argument("-c", "--count", type=int, default=20), r.add_argument("-i", "--interval", type=float, default=1, metavar="SECONDS")
+    r.add_argument("-s", "--size", type=int, default=16, metavar="BYTES"), r.add_argument("-n", "--net", type=int, default=0)
+    r.add_argument("--csv", metavar="FILE", help="add the samples to this file")
     c = sub.add_parser("config", help="configure the module")
     c.add_argument("--net-a", metavar="ID"), c.add_argument("--net-b", metavar="ID")
     c.add_argument("--public-a", action="store_true"), c.add_argument("--public-b", action="store_true")
@@ -65,6 +101,8 @@ def main(argv=None):
             ok = m.wait(h)
             print("handed to a courier" if ok and a.courier else "delivered" if ok else "not delivered")
             return 0 if ok else 1
+        elif a.cmd == "range":
+            return measure(m, a)
         elif a.cmd == "config":
             kw = {k: getattr(a, k) for k in "role region sf power relay legacy hello_s mac freq_a freq_b position".split()}
             for x in "ab":
