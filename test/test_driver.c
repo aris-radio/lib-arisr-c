@@ -85,6 +85,15 @@ int main(void)
     size_t before = in_n; say(0xC0, m, sizeof m); in[before + 9] ^= 1;   /* damaged: ignored */
     say(0xC0, m, sizeof m);
     CHECK(arisr_poll(&a, 5) == 0 && count == 2);
+    /* An answer cut in the middle (the module restarted): the next one is not swallowed */
+    for (size_t cut = 1; cut < 30; cut++) {
+        in_n = in_at = 0;
+        in[in_n++] = 0xA5; in[in_n++] = 4; in[in_n++] = 0;       /* it announced 1 KB */
+        while (in_n < cut + 2) in[in_n++] = 0xA5;
+        say(0x90, "\x00\x0B", 2);
+        CHECK(arisr_send(&a, 0, NULL, "hi", 2, 0) == 11);
+        CHECK(arisr_poll(&a, 700) == 0 && !a.st);
+    }
     srand(1);
     for (int k = 0; k < 2000; k++) { in_n = in_at = 0; while (in_n < 200) in[in_n++] = (uint8_t)(rand() % 3 ? rand() : 0xA5); CHECK(arisr_poll(&a, 2) == 0); }
     printf("driver tests passed\n");

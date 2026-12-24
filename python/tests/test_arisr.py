@@ -54,6 +54,13 @@ class Driver(unittest.TestCase):
         got = next(m.messages(1))
         self.assertEqual((got.data, got.hops, got.origin), (b"hey", 3, "00:01:02:03:04:05"))
 
+    def test_a_cut_answer_does_not_swallow_the_next_one(self):
+        f = Fake({0x10: [(0x90, b"\x00\x07")]})
+        m = arisr.Module(f, timeout=1)
+        f.out = b"\xa5\x04\x00\xc0\xa5\xa5"            # it announced 1 KB, and restarted
+        self.assertEqual(m.send("x"), 7)
+        self.assertEqual(m.send("x"), 7)
+
     def test_errors(self):
         m = arisr.Module(Fake({0x10: [(0xF1, b"\x10\x11")]}), timeout=0.05)
         with self.assertRaisesRegex(arisr.ArisrError, "no resources"):

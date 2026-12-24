@@ -61,13 +61,34 @@ static void feed(arisr_t *a, uint8_t b)
     }
 }
 
+/* Nothing more came for a while: what looks like a frame is half of one, but there may be whole ones behind its head */
+static void quiet(arisr_t *a)
+{
+    size_t n = a->at, i = 0;
+    a->st = 0;
+    while (i + 6 <= n && !(a->waiting && a->replied)) {
+        const uint8_t *f = a->buf + i + 1;
+        size_t l = rd(f, 2);
+        if (f[-1] != SOF || l < 1 || l - 1 > ARISR_HOST_MAX || i + l + 5 > n || crc16(0xFFFF, f, l + 2) != rd(f + l + 2, 2)) { i++; continue; }
+        a->len = (uint16_t)(l - 1); a->type = f[2];
+        memmove(a->buf, f, l + 4);
+        i += l + 5;
+        dispatch(a);
+    }
+}
+
 /* Reads byte by byte while waiting, so that a reply stays in buf until the caller used it. */
 static int step(arisr_t *a)
 {
     uint8_t b;
     int n = a->io.read(a->ctx, &b, 1);
     if (n < 0) return ARISR_E_IO;
-    if (n == 0) { if (a->io.idle) a->io.idle(a->ctx); return 0; }
+    if (n == 0) {
+        if (a->st && a->io.millis(a->ctx) - a->last > 300) quiet(a);
+        if (a->io.idle) a->io.idle(a->ctx);
+        return 0;
+    }
+    a->last = a->io.millis(a->ctx);
     feed(a, b);
     return 1;
 }

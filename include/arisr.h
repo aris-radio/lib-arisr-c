@@ -85,6 +85,7 @@ typedef struct {
     /* private */
     uint8_t  st, want, got_error, waiting;
     uint16_t len, at;
+    uint32_t last;                     /* when the last byte arrived */
     int      fd;
     uint8_t  buf[ARISR_HOST_MAX + 6];
     uint8_t  type;

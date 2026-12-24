@@ -99,6 +99,14 @@ class Parser:
             del self.buf[:n + 5]
             out.append((body[2], body[3:]))
 
+    def quiet(self):
+        """Nothing more came for a while: what looks like the beginning of a frame is half of one. Returns what was behind it."""
+        out = []
+        while self.buf:
+            del self.buf[0]
+            out += self.feed(b"")
+        return out
+
 
 class Module:
     def __init__(self, port, baud=115200, timeout=2.0):
@@ -114,7 +122,7 @@ class Module:
             s.dtr = s.rts = False       # they drive RESET and BOOT0
             s.open()
             self.io = s
-        self._serial = 0
+        self._serial, self._last = 0, time.monotonic()
         self.timeout, self.parser, self.inbox, self.replies = timeout, Parser(), collections.deque(), collections.deque()
 
     def close(self):
@@ -132,7 +140,10 @@ class Module:
         waiting = getattr(self.io, "in_waiting", 0)
         if waiting:
             data += self.io.read(waiting)
-        for kind, p in self.parser.feed(data):
+        now = time.monotonic()
+        if data:
+            self._last = now
+        for kind, p in self.parser.feed(data) if data or now - self._last < 0.3 else self.parser.quiet():
             if kind == 0xC0 and len(p) >= 19:
                 self.inbox.append(Message(p[0], bool(p[1]), p[2], p[3:7], mac_text(p[7:13]), mac_text(p[13:19]), p[19:]))
             elif kind == 0xC6 and len(p) >= 21:
