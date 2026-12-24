@@ -2,12 +2,13 @@ name: CI
 on: [push, pull_request]
 jobs:
   test:
-    strategy: { matrix: { os: [ubuntu-latest, macos-latest] } }
-    runs-on: ${{ matrix.os }}
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository    # not twice
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - run: make test
   mqtt:
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository    # not twice
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -18,6 +19,7 @@ jobs:
           pgrep mosquitto || (mosquitto -d && sleep 1)
           cd python && ARIS_TEST_BROKER=localhost:1883 python -m unittest -v tests.test_broker
   windows:
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository    # not twice
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4

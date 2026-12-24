@@ -1,0 +1,8 @@
+name: macOS
+on: workflow_dispatch              # by hand: GitHub often has no free Mac, and that counted as a failure of ours
+jobs:
+  test:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: make test
